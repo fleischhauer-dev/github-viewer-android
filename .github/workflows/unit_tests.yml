@@ -1,0 +1,31 @@
+name: Run Unit Tests
+
+on:
+  push:
+    branches: [ "main" ]
+
+jobs:
+  test_with_gradle:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v2
+  
+      - name: Set up JDK
+        uses: actions/setup-java@v2
+        with:
+          distribution: 'zulu' 
+          java-version: '17'
+          
+      - name: Grant execute permission to gradlew
+        run: chmod +x ./gradlew
+
+      - name: Decode keystore and create jks
+        run: echo "${{ secrets.KEYSTORE_JKS_BASE64 }}" | base64 --decode > app/keystore.jks
+
+      - name: Create keystore.properties
+        run: |
+          echo "${{ secrets.KEYSTORE_PROPERTIES }}" > keystore.properties
+  
+      - name: Run Unit Tests
+        run: ./gradlew testFreeDebugUnitTest

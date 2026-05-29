@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">GitHub Viewer</string>
+    <string name="test_tag_search_list">search_list</string>
+    <string name="test_tag_query_text_field">query_text_field</string>
+</resources>

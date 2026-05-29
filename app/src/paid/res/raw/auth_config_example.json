@@ -1,0 +1,14 @@
+{
+  "client_id": "id",
+  "client_secret": "secret",
+  "redirect_uri": "app://oauth2redirect",
+  "end_session_uri":"app://logout_callback",
+  "authorization_scope": "user,repo",
+  "discovery_uri": "",
+  "authorization_endpoint_uri": "https://github.com/login/oauth/authorize",
+  "token_endpoint_uri": "https://github.com/login/oauth/access_token",
+  "registration_endpoint_uri": "",
+  "user_info_endpoint_uri": "",
+  "end_session_endpoint_uri": "https://github.com/logout",
+  "https_required": false
+}

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Premium Github Viewer</string>
+    <string name="search_screen_title">Search</string>
+    <string name="detail_repo_screen_title">Repository</string>
+    <string name="github_authentication_title">Authentication</string>
+    <string name="test_tag_detail_content">detail_content</string>
+</resources>

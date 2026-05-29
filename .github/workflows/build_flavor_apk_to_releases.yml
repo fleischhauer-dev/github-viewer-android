@@ -1,0 +1,173 @@
+name: Generate Flavor APKs to Repo Releases
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  ARTIFACT_APKS: apks
+  ARTIFACT_RENAMED_APKS: renamed_apks
+
+jobs:
+  build_apks:
+    name: Generate release APKs from Flavors
+    runs-on: ubuntu-latest
+    outputs:
+      apk_name: ${{ steps.generate_apk_name.outputs.apk_name }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v2
+  
+      - name: Set up JDK
+        uses: actions/setup-java@v2
+        with:
+          distribution: 'zulu' 
+          java-version: '17'
+          
+      - name: Grant execute permission to gradlew
+        run: chmod +x ./gradlew
+
+      - name: Create auth_config.json
+        run: echo "${{ secrets.AUTH_CONFIG_JSON }}" | base64 --decode > app/src/paid/res/raw/auth_config.json  
+      
+      - name: Decode keystore and create jks
+        run: echo "${{ secrets.KEYSTORE_JKS_BASE64 }}" | base64 --decode > app/keystore.jks
+
+      - name: Create keystore.properties
+        run: |
+          echo "${{ secrets.KEYSTORE_PROPERTIES }}" > keystore.properties
+
+      - name: Create paid.secrets.properties
+        run: echo "${{ secrets.PAID_SECRETS_PROPERTIES }}" > paid.secrets.properties
+
+      - name: Create secrets.properties
+        run: echo "${{ secrets.SECRETS_PROPERTIES }}" > secrets.properties
+          
+      - name: Build release APK
+        run: bash ./gradlew assembleRelease --stacktrace
+
+      - name: List generated APKs
+        run: |
+          echo "Listing all APKs in the release directories:"
+          find ./app/build/outputs/apk/ -type f -name "app-*-release.apk"
+
+      - name: Upload APKs as Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: $ARTIFACT_APKS
+          path: ./app/build/outputs/apk/*/release/app-*-release.apk
+
+      - name: Generate and output APK name
+        id: generate_apk_name
+        run: |
+          VERSION_NAME=$(${{github.workspace}}/gradlew -q printVersionName)
+          DATE=$(date +'%d.%m.%Y')
+          BRANCH_NAME=${GITHUB_REF##*/}
+          MESSAGE=$(cat << EOF
+          release-${VERSION_NAME}-${BRANCH_NAME}-${DATE}
+          EOF)
+          echo "apk_name=$MESSAGE" >> $GITHUB_OUTPUT
+
+  prepare_apk_uploads:
+    name: Prepare APK Uploads
+    needs: build_apks
+    runs-on: ubuntu-latest
+    outputs:
+      flavor_matrix: ${{ steps.set_flavor_matrix.outputs.matrix }}
+      upload_url: ${{ steps.create_release.outputs.upload_url }}
+    steps:
+      - name: Download APK Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: $ARTIFACT_APKS
+          path: ./downloaded_apks
+
+      - name: Rename APKs and Generate Flavor Matrix
+        id: set_flavor_matrix
+        run: |
+          APK_DIR="./downloaded_apks"
+          OUTPUT_NAME="${{ needs.build_apks.outputs.apk_name }}"
+        
+          # Initialisiere die Matrix-Variable
+          matrix="["
+          
+          # Iteriere über die APKs im Unterverzeichnis, extrahiere den Flavor-Namen und benenne sie um
+          for apk in "$APK_DIR"/*/release/app-*-release.apk; do
+            # Extrahiere den Flavor-Namen aus dem Dateinamen
+            flavor=$(basename "$apk" | sed -E 's/app-(.*)-release\.apk/\1/')
+            
+            # Generiere neuen Namen
+            new_name="${OUTPUT_NAME}-${flavor}.apk"
+            
+            # Benenne die APK um
+            mv "$apk" "$APK_DIR/$flavor/release/$new_name"
+            echo "Renamed $apk to $APK_DIR/$flavor/release/$new_name"
+      
+            # Entferne das "./" am Anfang des Pfads
+            cleaned_path=$(echo "$APK_DIR/$flavor/release/$new_name" | sed 's|^\./||')
+            
+            # Füge den Flavor und den Pfad zur Matrix-Variable hinzu
+            matrix="${matrix}{\"flavor\": \"$flavor\", \"path\": \"$cleaned_path\"},"
+          done
+          
+          # Entferne das letzte Komma und schließe das JSON-Array
+          matrix="${matrix%,}]"
+          
+          # Exportiere das Matrix als GitHub Actions Output
+          echo "matrix=$matrix" >> $GITHUB_OUTPUT
+          
+          # Optional: Ausgabe der Matrix für Debugging-Zwecke
+          echo $matrix
+
+      - name: Upload renamed APKs as Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: $ARTIFACT_RENAMED_APKS
+          path: ./downloaded_apks
+
+      - name: Delete old releases and tags
+        uses: dev-drprasad/delete-older-releases@v0.3.4
+        with:
+          keep_latest: 0
+          delete_tags: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create GitHub Release 
+        id: create_release
+        uses: actions/create-release@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ needs.build_apks.outputs.apk_name }}
+          release_name: ${{ needs.build_apks.outputs.apk_name }}
+          draft: false
+          prerelease: false
+
+  upload_apk:
+    name: Upload Flavor APK to Release
+    needs: prepare_apk_uploads
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        apks: ${{ fromJSON(needs.prepare_apk_uploads.outputs.flavor_matrix) }}
+    steps:
+      - name: Download APK Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: $ARTIFACT_RENAMED_APKS
+          path: ./downloaded_apks
+
+      - name: Upload Release APK
+        uses: actions/upload-release-asset@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          upload_url: ${{ needs.prepare_apk_uploads.outputs.upload_url }} 
+          asset_path: ${{ matrix.apks.path }} # Pfad zur APK aus der Matrix
+          asset_name: ${{ matrix.apks.flavor }}.apk # Flavor als Name
+          asset_content_type: application/vnd.android.package-archive
